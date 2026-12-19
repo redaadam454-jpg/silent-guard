@@ -3,120 +3,230 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Silent Guard</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Silent Guard V2</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#101827;color:#fff;font-family:Arial,sans-serif;text-align:center;padding:25px 16px}
-main{max-width:480px;margin:auto}
-h1{color:#55d6a5}
-.card{background:#1c293b;padding:22px;border-radius:18px;margin:18px 0}
-.status{font-size:21px;margin:18px}
-button{border:0;border-radius:12px;padding:15px 22px;margin:7px;font-size:16px;font-weight:bold;cursor:pointer}
-.start{background:#20c997;color:#071b17}
+body{margin:0;background:#101827;color:#fff;font-family:Arial;padding:20px}
+main{max-width:520px;margin:auto}
+h1{color:#55d6a5;text-align:center}
+.card{background:#1c293b;padding:18px;border-radius:16px;margin:14px 0}
+button,select,input{font:inherit}
+button,select{border:0;border-radius:10px;padding:12px;margin:5px}
+button{background:#55d6a5;color:#10251f;font-weight:bold}
 .stop{background:#e74c3c;color:white}
-small{color:#aebbd0;line-height:1.8}
-#level{font-size:34px;color:#55d6a5}
+select{background:#293b52;color:white;width:100%}
+label{display:block;margin:13px 0}
+.status{text-align:center;font-size:20px;margin:15px}
+.value{font-size:30px;color:#55d6a5;text-align:center}
+small{color:#b9c6d8;line-height:1.8}
+li{margin:8px 0;color:#dce5f2}
 </style>
 </head>
 <body>
 <main>
-<h1>🛡️ SILENT GUARD</h1>
-<p>نظام مراقبة الحركة الذكي</p>
+<h1>🛡️ SILENT GUARD V2</h1>
+<p style="text-align:center">نظام الحماية الذكي التجريبي</p>
+
+<div class="card">
+<label>وضع الحماية</label>
+<select id="mode">
+<option value="object">🎒 شنطة أو صندوق</option>
+<option value="door">🚪 باب</option>
+<option value="drawer">🗄️ درج</option>
+<option value="room">🏠 غرفة - الحركة والصوت</option>
+</select>
+
+<label>حساسية الحركة: <span id="sensText">متوسطة</span></label>
+<input id="sens" type="range" min="1" max="3" value="2" style="width:100%">
+
+<label>مدة الحركة قبل الإنذار: <span id="delayText">نصف ثانية</span></label>
+<input id="delay" type="range" min="0" max="3" value="1" style="width:100%">
+
+<button onclick="startGuard()">تشغيل الحماية</button>
+<button class="stop" onclick="stopGuard()">إيقاف الحماية</button>
+</div>
+
 <div class="card">
 <div class="status" id="status">الحالة: متوقف</div>
-<div id="level">0.00</div>
-<p>مستوى الحركة</p>
-<button class="start" onclick="startGuard()">تشغيل الحماية</button>
-<button class="stop" onclick="stopGuard()">إيقاف</button>
+<div class="value" id="level">0.00</div>
+<p style="text-align:center">مستوى الحركة</p>
+<p id="motionStatus">حساس الحركة: متوقف</p>
+<p id="micStatus">الميكروفون: متوقف</p>
+<p id="alarmStatus">الإنذار: متوقف</p>
+<button class="stop" onclick="silenceAlarm()">إسكات الإنذار</button>
 </div>
-<div class="card">
-<h3>حالة النظام</h3>
-<p id="sensor">حساس الحركة: لم يبدأ الاختبار</p>
-<p id="calibration">المعايرة: لم تبدأ</p>
-<p id="alarm">الإنذار: متوقف</p>
-</div>
-<small>
-ضع الهاتف على سطح ثابت داخل المكان المراد مراقبته.
-هذه نسخة تجريبية، ولا تعمل كمراقبة مضمونة عند قفل الشاشة أو إغلاق الصفحة.
-</small>
-</main>
-<script>
-let active=false,ready=false,base=null,samples=[];
-let alarmAudio=null,lastAlarm=0;
-const statusEl=document.getElementById("status");
-const sensorEl=document.getElementById("sensor");
-const calibrationEl=document.getElementById("calibration");
-const alarmEl=document.getElementById("alarm");
-const levelEl=document.getElementById("level");
 
+<div class="card">
+<h3>سجل الأحداث</h3>
+<ul id="logs"><li>لم يتم تسجيل أحداث بعد.</li></ul>
+<button onclick="clearLogs()">مسح السجل</button>
+</div>
+
+<div class="card">
+<small>
+• ضع الهاتف وثبّته جيدًا على الشيء المراد حمايته.
+• وضع الغرفة يستخدم الميكروفون لاكتشاف الأصوات المفاجئة، وليس لاكتشاف الأشخاص بصريًا.
+• تحليل الصوت يتم محليًا ولا يتم تسجيله أو إرساله.
+• يجب إبقاء الصفحة مفتوحة. هذه نسخة تجريبية وليست نظام حماية معتمدًا.
+</small>
+</div>
+</main>
+
+<script>
+let active=false, alarm=false, lastVector=null;
+let motionTimer=null, audioContext=null, analyser=null;
+let micStream=null, audioData=null, soundBase=0;
+let soundSamples=[], calibration=[], motionThreshold=2.2;
+let alarmOsc=null, alarmGain=null, alarmStarted=0;
+let lastTrigger=0, motionTriggered=false;
+const $=id=>document.getElementById(id);
+
+$("sens").oninput=()=>{
+ const names=["منخفضة","متوسطة","عالية"];
+ $("sensText").textContent=names[+$("sens").value-1];
+};
+$("delay").oninput=()=>{
+ $("delayText").textContent=["فوري","نصف ثانية","ثانية","ثانيتان"][+$("delay").value];
+};
+
+function log(msg){
+ const li=document.createElement("li");
+ li.textContent=new Date().toLocaleTimeString("ar-EG")+" — "+msg;
+ const list=$("logs");
+ if(list.children.length===1 && list.textContent.includes("لم يتم"))list.innerHTML="";
+ list.prepend(li);
+ while(list.children.length>20)list.lastChild.remove();
+}
 function startGuard(){
  if(active)return;
- if(!window.DeviceMotionEvent){
-  sensorEl.textContent="حساس الحركة غير مدعوم في هذا المتصفح";
-  return;
- }
- if(typeof DeviceMotionEvent.requestPermission==="function"){
-  DeviceMotionEvent.requestPermission().then(result=>{
-   if(result==="granted")begin();
-   else sensorEl.textContent="لم يتم السماح باستخدام الحساس";
-  }).catch(()=>sensorEl.textContent="تعذر تشغيل الحساس");
- }else begin();
+ active=true;alarm=false;lastVector=null;
+ calibration=[];soundSamples=[];
+ motionThreshold=[3.2,2.2,1.4][+$("sens").value-1];
+ $("status").textContent="الحالة: جاري المعايرة";
+ $("motionStatus").textContent="حساس الحركة: في انتظار القراءة";
+ $("alarmStatus").textContent="الإنذار: متوقف";
+ window.addEventListener("devicemotion",onMotion);
+ log("بدأت الحماية والمعايرة");
+ if($("mode").value==="room")startMic();
+ else $("micStatus").textContent="الميكروفون: غير مطلوب في هذا الوضع";
+ setTimeout(()=>{
+  if(!active)return;
+  if(calibration.length>5){
+   const avg=calibration.reduce((a,b)=>a+b,0)/calibration.length;
+   motionThreshold=Math.max(motionThreshold,avg+motionThreshold);
+   $("status").textContent="الحالة: الحماية تعمل";
+   log("اكتملت معايرة الحركة");
+  }else{
+   $("status").textContent="الحالة: الحماية تعمل - تحقق من الحساس";
+  }
+ },5000);
 }
-function begin(){
- active=true;ready=false;base=null;samples=[];
- statusEl.textContent="الحالة: جاري المعايرة";
- sensorEl.textContent="حساس الحركة: يعمل";
- calibrationEl.textContent="ضع الهاتف ثابتًا لمدة 5 ثوانٍ";
- window.addEventListener("devicemotion",motion);
-}
-function motion(e){
+function onMotion(e){
  if(!active)return;
  const a=e.acceleration;
  const g=e.accelerationIncludingGravity;
  const v=a && a.x!==null ? a : g;
  if(!v || v.x===null || v.y===null || v.z===null)return;
- const x=v.x,y=v.y,z=v.z;
- const magnitude=Math.sqrt(x*x+y*y+z*z);
- samples.push(magnitude);
- if(!ready){
-  if(samples.length>=50){
-   base=samples.reduce((p,c)=>p+c,0)/samples.length;
-   ready=true;
-   calibrationEl.textContent="المعايرة: اكتملت";
-   statusEl.textContent="الحالة: الحماية تعمل";
-  }
-  return;
+ const vec=[v.x,v.y,v.z];
+ if(lastVector){
+  const d=Math.sqrt(vec.reduce((sum,n,i)=>sum+(n-lastVector[i])**2,0));
+  $("level").textContent=d.toFixed(2);
+  if(calibration.length<50)calibration.push(d);
+  else if(d>motionThreshold)trigger("تم اكتشاف حركة");
  }
- const diff=Math.abs(magnitude-base);
- levelEl.textContent=diff.toFixed(2);
- if(diff>2.2 && Date.now()-lastAlarm>2500){
-  lastAlarm=Date.now();
-  triggerAlarm();
+ lastVector=vec;
+ $("motionStatus").textContent="حساس الحركة: يعمل";
+}
+async function startMic(){
+ try{
+  micStream=await navigator.mediaDevices.getUserMedia({audio:true});
+  audioContext=new (window.AudioContext||window.webkitAudioContext)();
+  const source=audioContext.createMediaStreamSource(micStream);
+  analyser=audioContext.createAnalyser();
+  analyser.fftSize=512;
+  source.connect(analyser);
+  audioData=new Uint8Array(analyser.fftSize);
+  $("micStatus").textContent="الميكروفون: يعمل - تحليل محلي";
+  soundBase=0;
+  checkSound();
+  log("تم تشغيل تحليل الصوت محليًا");
+ }catch(err){
+  $("micStatus").textContent="الميكروفون: لم يُسمح أو غير متاح";
+  log("تعذر تشغيل الميكروفون");
  }
 }
-function triggerAlarm(){
- alarmEl.textContent="الإنذار: تم اكتشاف حركة!";
+function checkSound(){
+ if(!active||!analyser)return;
+ analyser.getByteTimeDomainData(audioData);
+ let sum=0;
+ for(let i=0;i<audioData.length;i++){
+  const x=(audioData[i]-128)/128;
+  sum+=x*x;
+ }
+ const rms=Math.sqrt(sum/audioData.length);
+ if(soundSamples.length<50){
+  soundSamples.push(rms);
+  soundBase=soundSamples.reduce((a,b)=>a+b,0)/soundSamples.length;
+ }else{
+  const factor=[0.045,0.075,0.12][+$("sens").value-1];
+  if(rms>Math.max(0.035,soundBase+factor))trigger("تم اكتشاف صوت مرتفع");
+ }
+ requestAnimationFrame(checkSound);
+}
+function trigger(reason){
+ if(!active||alarm)return;
+ const delay=[0,500,1000,2000][+$("delay").value];
+ const now=Date.now();
+ if(now-lastTrigger<delay+1200)return;
+ lastTrigger=now;
+ if(delay>0){
+  setTimeout(()=>{if(active&&!alarm)startAlarm(reason)},delay);
+ }else startAlarm(reason);
+}
+function startAlarm(reason){
+ if(!active||alarm)return;
+ alarm=true;
+ $("alarmStatus").textContent="الإنذار: يعمل!";
+ $("status").textContent="⚠️ تم اكتشاف نشاط";
+ log(reason);
  try{
-  const C=window.AudioContext||window.webkitAudioContext;
-  if(!alarmAudio)alarmAudio=new C();
-  alarmAudio.resume();
-  const osc=alarmAudio.createOscillator();
-  const gain=alarmAudio.createGain();
-  osc.frequency.value=850;
-  gain.gain.value=0.18;
-  osc.connect(gain);gain.connect(alarmAudio.destination);
-  osc.start();
-  osc.stop(alarmAudio.currentTime+0.7);
- }catch(err){}
+  audioContext=audioContext||new (window.AudioContext||window.webkitAudioContext)();
+  audioContext.resume();
+  alarmOsc=audioContext.createOscillator();
+  alarmGain=audioContext.createGain();
+  alarmOsc.type="square";
+  alarmOsc.frequency.value=900;
+  alarmGain.gain.value=0.2;
+  alarmOsc.connect(alarmGain);
+  alarmGain.connect(audioContext.destination);
+  alarmOsc.start();
+ }catch(e){}
+}
+function silenceAlarm(){
+ if(!alarm)return;
+ alarm=false;
+ try{if(alarmOsc){alarmOsc.stop();alarmOsc.disconnect();}}catch(e){}
+ alarmOsc=null;
+ $("alarmStatus").textContent="الإنذار: تم إسكات الصوت";
+ log("تم إسكات الإنذار");
 }
 function stopGuard(){
- active=false;ready=false;
- window.removeEventListener("devicemotion",motion);
- statusEl.textContent="الحالة: متوقف";
- calibrationEl.textContent="المعايرة: لم تبدأ";
- alarmEl.textContent="الإنذار: متوقف";
- levelEl.textContent="0.00";
+ active=false;
+ silenceAlarm();
+ window.removeEventListener("devicemotion",onMotion);
+ if(micStream)micStream.getTracks().forEach(t=>t.stop());
+ micStream=null;analyser=null;
+ if(audioContext){audioContext.close().catch(()=>{});audioContext=null;}
+ $("status").textContent="الحالة: متوقف";
+ $("motionStatus").textContent="حساس الحركة: متوقف";
+ $("micStatus").textContent="الميكروفون: متوقف";
+ $("alarmStatus").textContent="الإنذار: متوقف";
+ $("level").textContent="0.00";
+ log("تم إيقاف الحماية");
+}
+function clearLogs(){
+ $("logs").innerHTML="<li>لم يتم تسجيل أحداث بعد.</li>";
 }
 </script>
 </body>
