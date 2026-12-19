@@ -1,0 +1,123 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silent Guard</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#fff;font-family:Arial,sans-serif;text-align:center;padding:25px 16px}
+main{max-width:480px;margin:auto}
+h1{color:#55d6a5}
+.card{background:#1c293b;padding:22px;border-radius:18px;margin:18px 0}
+.status{font-size:21px;margin:18px}
+button{border:0;border-radius:12px;padding:15px 22px;margin:7px;font-size:16px;font-weight:bold;cursor:pointer}
+.start{background:#20c997;color:#071b17}
+.stop{background:#e74c3c;color:white}
+small{color:#aebbd0;line-height:1.8}
+#level{font-size:34px;color:#55d6a5}
+</style>
+</head>
+<body>
+<main>
+<h1>🛡️ SILENT GUARD</h1>
+<p>نظام مراقبة الحركة الذكي</p>
+<div class="card">
+<div class="status" id="status">الحالة: متوقف</div>
+<div id="level">0.00</div>
+<p>مستوى الحركة</p>
+<button class="start" onclick="startGuard()">تشغيل الحماية</button>
+<button class="stop" onclick="stopGuard()">إيقاف</button>
+</div>
+<div class="card">
+<h3>حالة النظام</h3>
+<p id="sensor">حساس الحركة: لم يبدأ الاختبار</p>
+<p id="calibration">المعايرة: لم تبدأ</p>
+<p id="alarm">الإنذار: متوقف</p>
+</div>
+<small>
+ضع الهاتف على سطح ثابت داخل المكان المراد مراقبته.
+هذه نسخة تجريبية، ولا تعمل كمراقبة مضمونة عند قفل الشاشة أو إغلاق الصفحة.
+</small>
+</main>
+<script>
+let active=false,ready=false,base=null,samples=[];
+let alarmAudio=null,lastAlarm=0;
+const statusEl=document.getElementById("status");
+const sensorEl=document.getElementById("sensor");
+const calibrationEl=document.getElementById("calibration");
+const alarmEl=document.getElementById("alarm");
+const levelEl=document.getElementById("level");
+
+function startGuard(){
+ if(active)return;
+ if(!window.DeviceMotionEvent){
+  sensorEl.textContent="حساس الحركة غير مدعوم في هذا المتصفح";
+  return;
+ }
+ if(typeof DeviceMotionEvent.requestPermission==="function"){
+  DeviceMotionEvent.requestPermission().then(result=>{
+   if(result==="granted")begin();
+   else sensorEl.textContent="لم يتم السماح باستخدام الحساس";
+  }).catch(()=>sensorEl.textContent="تعذر تشغيل الحساس");
+ }else begin();
+}
+function begin(){
+ active=true;ready=false;base=null;samples=[];
+ statusEl.textContent="الحالة: جاري المعايرة";
+ sensorEl.textContent="حساس الحركة: يعمل";
+ calibrationEl.textContent="ضع الهاتف ثابتًا لمدة 5 ثوانٍ";
+ window.addEventListener("devicemotion",motion);
+}
+function motion(e){
+ if(!active)return;
+ const a=e.acceleration;
+ const g=e.accelerationIncludingGravity;
+ const v=a && a.x!==null ? a : g;
+ if(!v || v.x===null || v.y===null || v.z===null)return;
+ const x=v.x,y=v.y,z=v.z;
+ const magnitude=Math.sqrt(x*x+y*y+z*z);
+ samples.push(magnitude);
+ if(!ready){
+  if(samples.length>=50){
+   base=samples.reduce((p,c)=>p+c,0)/samples.length;
+   ready=true;
+   calibrationEl.textContent="المعايرة: اكتملت";
+   statusEl.textContent="الحالة: الحماية تعمل";
+  }
+  return;
+ }
+ const diff=Math.abs(magnitude-base);
+ levelEl.textContent=diff.toFixed(2);
+ if(diff>2.2 && Date.now()-lastAlarm>2500){
+  lastAlarm=Date.now();
+  triggerAlarm();
+ }
+}
+function triggerAlarm(){
+ alarmEl.textContent="الإنذار: تم اكتشاف حركة!";
+ try{
+  const C=window.AudioContext||window.webkitAudioContext;
+  if(!alarmAudio)alarmAudio=new C();
+  alarmAudio.resume();
+  const osc=alarmAudio.createOscillator();
+  const gain=alarmAudio.createGain();
+  osc.frequency.value=850;
+  gain.gain.value=0.18;
+  osc.connect(gain);gain.connect(alarmAudio.destination);
+  osc.start();
+  osc.stop(alarmAudio.currentTime+0.7);
+ }catch(err){}
+}
+function stopGuard(){
+ active=false;ready=false;
+ window.removeEventListener("devicemotion",motion);
+ statusEl.textContent="الحالة: متوقف";
+ calibrationEl.textContent="المعايرة: لم تبدأ";
+ alarmEl.textContent="الإنذار: متوقف";
+ levelEl.textContent="0.00";
+}
+</script>
+</body>
+</html>
