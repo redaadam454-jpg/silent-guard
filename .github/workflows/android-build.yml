@@ -1,0 +1,51 @@
+
+name: Build Silent Guard APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'silent-guard-android-project.zip'
+      - '.github/workflows/android-build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download project
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract project
+        run: |
+          mkdir -p android-project
+          unzip -q silent-guard-android-project.zip -d android-project
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        run: |
+          PROJECT_DIR="$(dirname "$(find android-project -name settings.gradle -print -quit)")"
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Could not find settings.gradle"
+            exit 1
+          fi
+          cd "$PROJECT_DIR"
+          gradle --no-daemon assembleDebug
+          mkdir -p "$GITHUB_WORKSPACE/release"
+          cp app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/release/Silent-Guard.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Silent-Guard-APK
+          path: release/Silent-Guard.apk
